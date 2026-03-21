@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>🚀 Space Postgres Game</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<style>
+  body { background: #0b0e17; color: #c8d6e5; }
+  .card { background: #141a2a; border-color: #1e2a40; }
+  .card-header { background: #1a2238; font-weight: 600; }
+  pre.result { max-height: 400px; overflow: auto; font-size: .82rem;
+    background: #0d1117; border: 1px solid #1e2a40; border-radius: 6px; padding: 12px; }
+  .badge-ship { background: #3b82f6; }
+  .badge-asteroid { background: #f59e0b; }
+  .badge-station { background: #10b981; }
+  .badge-missile { background: #ef4444; }
+  .obj-row { cursor: pointer; }
+  .obj-row:hover { background: #1a2238 !important; }
+  #object-table th { position: sticky; top: 0; background: #141a2a; z-index: 1; }
+  .table-wrap { max-height: 350px; overflow-y: auto; }
+  .toast-container { z-index: 9999; }
+</style>
+</head>
+<body>
+
+<!-- Toast -->
+<div class="toast-container position-fixed top-0 end-0 p-3">
+  <div id="toast" class="toast align-items-center border-0" role="alert">
+    <div class="d-flex">
+      <div class="toast-body" id="toast-msg"></div>
+      <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
+    </div>
+  </div>
+</div>
+
+<nav class="navbar navbar-dark bg-dark border-bottom border-secondary mb-3">
+  <div class="container-fluid">
+    <span class="navbar-brand mb-0 h1">🚀 Space Postgres Game</span>
+    <div>
+      <button class="btn btn-sm btn-outline-success me-1" onclick="initSchema()">Init Schema</button>
+      <button class="btn btn-sm btn-outline-danger" onclick="if(confirm('Reset all data?')) resetSchema()">Reset DB</button>
+    </div>
+  </div>
+</nav>
+
+<div class="container-fluid">
+<div class="row g-3">
+
+  <!-- LEFT COLUMN: Object List -->
+  <div class="col-lg-5">
+    <div class="card mb-3">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span>📡 Objects</span>
+        <div>
+          <select id="filter-type" class="form-select form-select-sm d-inline-block" style="width:auto" onchange="loadObjects()">
+            <option value="">All Types</option>
+            <option value="SHIP">SHIP</option>
+            <option value="ASTEROID">ASTEROID</option>
+            <option value="STATION">STATION</option>
+            <option value="MISSILE">MISSILE</option>
+          </select>
+          <button class="btn btn-sm btn-outline-light ms-1" onclick="loadObjects()">⟳</button>
+        </div>
+      </div>
+      <div class="card-body p-0 table-wrap">
+        <table class="table table-sm table-dark table-hover mb-0" id="object-table">
+          <thead><tr>
+            <th>ID</th><th>Name</th><th>Type</th>
+            <th>Pos (m)</th><th>Vel (mm/s)</th><th>R(m)</th><th>T(K)</th>
+          </tr></thead>
+          <tbody id="obj-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Create Object -->
+    <div class="card mb-3">
+      <div class="card-header">➕ Create Object</div>
+      <div class="card-body">
+        <form id="create-form" onsubmit="return createObject()">
+          <div class="row g-2 mb-2">
+            <div class="col-3"><input class="form-control form-control-sm" id="c-id" placeholder="ID" type="number" required></div>
+            <div class="col-5"><input class="form-control form-control-sm" id="c-name" placeholder="Name" required></div>
+            <div class="col-4">
+              <select class="form-select form-select-sm" id="c-type">
+                <option>SHIP</option><option>ASTEROID</option><option>STATION</option><option>MISSILE</option>
+              </select>
+            </div>
+          </div>
+          <div class="row g-2 mb-2">
+            <div class="col-4"><input class="form-control form-control-sm" id="c-px" placeholder="pos_x (mm)" type="number" value="0"></div>
+            <div class="col-4"><input class="form-control form-control-sm" id="c-py" placeholder="pos_y (mm)" type="number" value="0"></div>
+            <div class="col-4"><input class="form-control form-control-sm" id="c-pz" placeholder="pos_z (mm)" type="number" value="0"></div>
+          </div>
+          <div class="row g-2 mb-2">
+            <div class="col-4"><input class="form-control form-control-sm" id="c-mass" placeholder="mass_kg" type="number" value="1000"></div>
+            <div class="col-4"><input class="form-control form-control-sm" id="c-density" placeholder="density g/m³" type="number" value="1000000"></div>
+            <div class="col-4"><input class="form-control form-control-sm" id="c-temp" placeholder="temp (K)" type="number" value="293"></div>
+          </div>
+          <button class="btn btn-sm btn-primary w-100">Create</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT COLUMN: Controls & Queries -->
+  <div class="col-lg-7">
+
+    <!-- Object Detail -->
+    <div class="card mb-3" id="detail-card" style="display:none">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span>🛸 Object <span id="detail-title"></span></span>
+        <button class="btn btn-sm btn-outline-danger" onclick="deleteSelected()">Delete</button>
+      </div>
+      <div class="card-body">
+        <pre class="result" id="detail-json"></pre>
+
+        <!-- Acceleration -->
+        <div class="row g-2 mt-2">
+          <div class="col"><strong>Set Acceleration (mm/s²)</strong></div>
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col"><input class="form-control form-control-sm" id="a-x" placeholder="acc_x" type="number" value="0"></div>
+          <div class="col"><input class="form-control form-control-sm" id="a-y" placeholder="acc_y" type="number" value="0"></div>
+          <div class="col"><input class="form-control form-control-sm" id="a-z" placeholder="acc_z" type="number" value="0"></div>
+          <div class="col-auto"><button class="btn btn-sm btn-warning" onclick="setAccel()">Apply</button></div>
+        </div>
+
+        <!-- Velocity -->
+        <div class="row g-2">
+          <div class="col"><strong>Set Velocity (mm/s)</strong></div>
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col"><input class="form-control form-control-sm" id="v-x" placeholder="vel_x" type="number" value="0"></div>
+          <div class="col"><input class="form-control form-control-sm" id="v-y" placeholder="vel_y" type="number" value="0"></div>
+          <div class="col"><input class="form-control form-control-sm" id="v-z" placeholder="vel_z" type="number" value="0"></div>
+          <div class="col-auto"><button class="btn btn-sm btn-info" onclick="setVel()">Apply</button></div>
+        </div>
+
+        <!-- Position -->
+        <div class="row g-2">
+          <div class="col"><strong>Teleport (mm)</strong></div>
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col"><input class="form-control form-control-sm" id="p-x" placeholder="pos_x" type="number" value="0"></div>
+          <div class="col"><input class="form-control form-control-sm" id="p-y" placeholder="pos_y" type="number" value="0"></div>
+          <div class="col"><input class="form-control form-control-sm" id="p-z" placeholder="pos_z" type="number" value="0"></div>
+          <div class="col-auto"><button class="btn btn-sm btn-secondary" onclick="setPos()">Apply</button></div>
+        </div>
+
+        <!-- Temperature -->
+        <div class="row g-2 mb-2">
+          <div class="col-4"><strong>Temperature (K)</strong></div>
+          <div class="col"><input class="form-control form-control-sm" id="t-k" placeholder="Kelvin" type="number" value="293"></div>
+          <div class="col-auto"><button class="btn btn-sm btn-secondary" onclick="setTemp()">Apply</button></div>
+        </div>
+
+        <!-- Tick single -->
+        <div class="row g-2 mb-2">
+          <div class="col-4"><strong>Tick Object</strong></div>
+          <div class="col"><input class="form-control form-control-sm" id="tick-dt-single" placeholder="dt (s)" type="number" value="1"></div>
+          <div class="col-auto"><button class="btn btn-sm btn-success" onclick="tickSingle()">Tick</button></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Global Tick -->
+    <div class="card mb-3">
+      <div class="card-header">⏱ Simulation Tick (All Objects)</div>
+      <div class="card-body">
+        <div class="row g-2">
+          <div class="col"><input class="form-control form-control-sm" id="tick-dt-all" placeholder="dt (seconds)" type="number" value="1"></div>
+          <div class="col-auto"><button class="btn btn-sm btn-success" onclick="tickAll()">Tick All</button></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Spatial Queries -->
+    <div class="card mb-3">
+      <div class="card-header">🔭 Spatial Queries</div>
+      <div class="card-body">
+        <!-- Nearby object -->
+        <div class="row g-2 mb-2">
+          <div class="col-3"><input class="form-control form-control-sm" id="near-id" placeholder="Object ID" type="number"></div>
+          <div class="col-3"><input class="form-control form-control-sm" id="near-range" placeholder="Range (m)" type="number" value="50000"></div>
+          <div class="col-auto"><button class="btn btn-sm btn-outline-info" onclick="findNearby()">Find Nearby</button></div>
+        </div>
+
+        <!-- Nearby point -->
+        <div class="row g-2 mb-2">
+          <div class="col"><input class="form-control form-control-sm" id="np-x" placeholder="x (mm)" type="number" value="0"></div>
+          <div class="col"><input class="form-control form-control-sm" id="np-y" placeholder="y (mm)" type="number" value="0"></div>
+          <div class="col"><input class="form-control form-control-sm" id="np-z" placeholder="z (mm)" type="number" value="0"></div>
+          <div class="col"><input class="form-control form-control-sm" id="np-range" placeholder="Range (m)" type="number" value="50000"></div>
+          <div class="col-auto"><button class="btn btn-sm btn-outline-info" onclick="findNearbyPoint()">Point Search</button></div>
+        </div>
+
+        <!-- Distance -->
+        <div class="row g-2 mb-2">
+          <div class="col"><input class="form-control form-control-sm" id="dist-a" placeholder="Object A" type="number"></div>
+          <div class="col"><input class="form-control form-control-sm" id="dist-b" placeholder="Object B" type="number"></div>
+          <div class="col-auto"><button class="btn btn-sm btn-outline-light" onclick="getDistance()">Distance</button></div>
+        </div>
+
+        <!-- IR Sweep -->
+        <div class="row g-2 mb-2">
+          <div class="col"><input class="form-control form-control-sm" id="ir-temp" placeholder="Min Temp (K)" type="number" value="500"></div>
+          <div class="col-auto"><button class="btn btn-sm btn-outline-danger" onclick="irSweep()">🌡 IR Sweep</button></div>
+        </div>
+
+        <pre class="result" id="query-result" style="min-height:60px">Results appear here...</pre>
+      </div>
+    </div>
+
+  </div>
+</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+// ── Globals ──
+let selectedId = null;
+const toast = new bootstrap.Toast(document.getElementById('toast'), {delay:2500});
+
+function flash(msg, ok=true) {
+  const el = document.getElementById('toast');
+  el.classList.remove('text-bg-success','text-bg-danger');
+  el.classList.add(ok ? 'text-bg-success' : 'text-bg-danger');
+  document.getElementById('toast-msg').textContent = msg;
+  toast.show();
+}
+
+async function api(url, opts={}) {
+  try {
+    const r = await fetch(url, opts);
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || r.statusText);
+    return data;
+  } catch(e) { flash(e.message, false); throw e; }
+}
+
+function pretty(obj) { return JSON.stringify(obj, null, 2); }
+
+// ── Schema ──
+async function initSchema() {
+  await api('/schema', {method:'POST'});
+  flash('Schema created');
+  loadObjects();
+}
+async function resetSchema() {
+  await api('/schema', {method:'DELETE'});
+  flash('Schema reset');
+  loadObjects();
+}
+
+// ── Objects ──
+async function loadObjects() {
+  const type = document.getElementById('filter-type').value;
+  const url = type ? `/objects?type=${encodeURIComponent(type)}` : '/objects';
+  const rows = await api(url);
+  const tbody = document.getElementById('obj-tbody');
+  tbody.innerHTML = '';
+  rows.forEach(o => {
+    const cls = `badge-${(o.object_type||'').toLowerCase()}`;
+    const tr = document.createElement('tr');
+    tr.className = 'obj-row';
+    tr.onclick = () => selectObject(o.object_id);
+    tr.innerHTML = `
+      <td>${o.object_id}</td>
+      <td>${o.object_name}</td>
+      <td><span class="badge ${cls}">${o.object_type}</span></td>
+      <td>${(o.pos_x/1000).toFixed(1)}, ${(o.pos_y/1000).toFixed(1)}, ${(o.pos_z/1000).toFixed(1)}</td>
+      <td>${o.vel_x}, ${o.vel_y}, ${o.vel_z}</td>
+      <td>${o.radius_m ? o.radius_m.toFixed(2) : '-'}</td>
+      <td>${o.object_temp}</td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+async function selectObject(id) {
+  selectedId = id;
+  const obj = await api(`/objects/${id}`);
+  document.getElementById('detail-card').style.display = '';
+  document.getElementById('detail-title').textContent = `#${obj.object_id} – ${obj.object_name}`;
+  document.getElementById('detail-json').textContent = pretty(obj);
+  // Pre-fill controls
+  document.getElementById('a-x').value = obj.acc_x;
+  document.getElementById('a-y').value = obj.acc_y;
+  document.getElementById('a-z').value = obj.acc_z;
+  document.getElementById('v-x').value = obj.vel_x;
+  document.getElementById('v-y').value = obj.vel_y;
+  document.getElementById('v-z').value = obj.vel_z;
+  document.getElementById('p-x').value = obj.pos_x;
+  document.getElementById('p-y').value = obj.pos_y;
+  document.getElementById('p-z').value = obj.pos_z;
+  document.getElementById('t-k').value = obj.object_temp;
+  document.getElementById('near-id').value = id;
+}
+
+function createObject() {
+  const body = {
+    id: +document.getElementById('c-id').value,
+    name: document.getElementById('c-name').value,
+    type: document.getElementById('c-type').value,
+    pos: [+document.getElementById('c-px').value, +document.getElementById('c-py').value, +document.getElementById('c-pz').value],
+    mass_kg: +document.getElementById('c-mass').value,
+    density_g_m3: +document.getElementById('c-density').value,
+    object_temp: +document.getElementById('c-temp').value,
+  };
+  api('/objects', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})
+    .then(() => { flash('Object created'); loadObjects(); });
+  return false;
+}
+
+async function deleteSelected() {
+  if (!selectedId) return;
+  if (!confirm(`Delete object ${selectedId}?`)) return;
+  await api(`/objects/${selectedId}`, {method:'DELETE'});
+  flash('Deleted');
+  document.getElementById('detail-card').style.display = 'none';
+  selectedId = null;
+  loadObjects();
+}
+
+// ── Controls ──
+async function setAccel() {
+  if (!selectedId) return;
+  const body = {x:+document.getElementById('a-x').value, y:+document.getElementById('a-y').value, z:+document.getElementById('a-z').value};
+  await api(`/objects/${selectedId}/acceleration`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  flash('Acceleration set'); selectObject(selectedId);
+}
+async function setVel() {
+  if (!selectedId) return;
+  const body = {x:+document.getElementById('v-x').value, y:+document.getElementById('v-y').value, z:+document.getElementById('v-z').value};
+  await api(`/objects/${selectedId}/velocity`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  flash('Velocity set'); selectObject(selectedId);
+}
+async function setPos() {
+  if (!selectedId) return;
+  const body = {x:+document.getElementById('p-x').value, y:+document.getElementById('p-y').value, z:+document.getElementById('p-z').value};
+  await api(`/objects/${selectedId}/position`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  flash('Position set'); selectObject(selectedId); loadObjects();
+}
+async function setTemp() {
+  if (!selectedId) return;
+  const body = {temp_k:+document.getElementById('t-k').value};
+  await api(`/objects/${selectedId}/temperature`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  flash('Temperature set'); selectObject(selectedId); loadObjects();
+}
+
+// ── Tick ──
+async function tickSingle() {
+  if (!selectedId) return;
+  const dt = +document.getElementById('tick-dt-single').value || 1;
+  await api(`/objects/${selectedId}/tick`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({dt})});
+  flash(`Ticked #${selectedId} by ${dt}s`); selectObject(selectedId); loadObjects();
+}
+async function tickAll() {
+  const dt = +document.getElementById('tick-dt-all').value || 1;
+  await api('/tick', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({dt})});
+  flash(`Ticked all by ${dt}s`); loadObjects();
+  if (selectedId) selectObject(selectedId);
+}
+
+// ── Spatial Queries ──
+async function findNearby() {
+  const id = +document.getElementById('near-id').value;
+  const range = +document.getElementById('near-range').value;
+  if (!id) { flash('Enter an Object ID', false); return; }
+  const data = await api(`/objects/${id}/nearby?range_m=${encodeURIComponent(range)}`);
+  document.getElementById('query-result').textContent = `Nearby #${id} (${range}m):\n` + pretty(data);
+}
+async function findNearbyPoint() {
+  const x = +document.getElementById('np-x').value;
+  const y = +document.getElementById('np-y').value;
+  const z = +document.getElementById('np-z').value;
+  const range = +document.getElementById('np-range').value;
+  const data = await api(`/nearby?x=${encodeURIComponent(x)}&y=${encodeURIComponent(y)}&z=${encodeURIComponent(z)}&range_m=${encodeURIComponent(range)}`);
+  document.getElementById('query-result').textContent = `Near point (${x},${y},${z}) ${range}m:\n` + pretty(data);
+}
+async function getDistance() {
+  const a = +document.getElementById('dist-a').value;
+  const b = +document.getElementById('dist-b').value;
+  if (!a || !b) { flash('Enter both IDs', false); return; }
+  const data = await api(`/distance?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`);
+  document.getElementById('query-result').textContent = `Distance #${a} ↔ #${b}: ${data.distance_m.toFixed(3)} metres`;
+}
+async function irSweep() {
+  const t = +document.getElementById('ir-temp').value;
+  const data = await api(`/ir?min_temp=${encodeURIComponent(t)}`);
+  document.getElementById('query-result').textContent = `IR Sweep (≥${t}K):\n` + pretty(data);
+}
+
+// ── Boot ──
+loadObjects();
+</script>
+</body>
+</html>
